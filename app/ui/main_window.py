@@ -162,7 +162,7 @@ class MainWindow(QMainWindow):
         self._active_llm_fingerprint: tuple[str, str, int] | None = None
         self._pending_llm_request: tuple[LLMAnalysisStorage, Path, str] | None = None
         self.folder_report_window: FolderReportWindow | None = None
-        self.graph_window: GraphWindow | None = None
+        self.graph_windows: list[GraphWindow] = []
         self.timeline_window: TimelineWindow | None = None
         self.progression_window: ProgressionWindow | None = None
         self.editing_window: EditingWindow | None = None
@@ -303,6 +303,7 @@ class MainWindow(QMainWindow):
         self.folder_report_action = QAction("Rapport du dossier", self)
         menu_bar.addAction(self.folder_report_action)
         self.graph_action = QAction("Graphe", self)
+        self.graph_action.setToolTip("Ouvrir un graphe dans une nouvelle fenêtre indépendante")
         menu_bar.addAction(self.graph_action)
         self.timeline_action = QAction("Timeline", self)
         menu_bar.addAction(self.timeline_action)
@@ -554,7 +555,7 @@ class MainWindow(QMainWindow):
         self._apply_styles()
         for window in (
             self.folder_report_window,
-            self.graph_window,
+            *self.graph_windows,
             self.timeline_window,
             self.progression_window,
             self.editing_window,
@@ -726,13 +727,16 @@ class MainWindow(QMainWindow):
         self.folder_report_window.activateWindow()
 
     def open_graph(self) -> None:
-        self.graph_window = GraphWindow(
+        window = GraphWindow(
             self.file_tree.project_root,
             self.styleSheet(),
         )
-        self.graph_window.show()
-        self.graph_window.raise_()
-        self.graph_window.activateWindow()
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.graph_windows.append(window)
+        window.destroyed.connect(lambda: self.graph_windows.remove(window))
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def open_timeline(self) -> None:
         self.timeline_window = TimelineWindow(
