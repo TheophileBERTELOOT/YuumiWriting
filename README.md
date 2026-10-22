@@ -8,6 +8,13 @@ Prototype Python/PySide6 d'un éditeur de texte pour roman avec :
 - indicateurs d'écriture à droite ;
 - architecture modulaire pour ajouter des analyseurs de style.
 
+Dans la fenêtre **Graphe**, le bouton **Exporter en HTML** crée un fichier autonome
+à ouvrir dans un navigateur, même sans connexion Internet. Il conserve les positions,
+les couleurs et les notes du graphe. Cliquez sur les nœuds ou les liens pour consulter
+leurs informations, glissez les nœuds pour les déplacer et le fond pour naviguer,
+ou utilisez la molette et les boutons pour zoomer. **Tout afficher** recadre le graphe
+et **Positions initiales** rétablit la disposition exportée.
+
 ## Installation
 
 ```bash

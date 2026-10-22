@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.core.graph_html_exporter import render_graph_html
+
 
 NODE_COLORS = (
     "#E6194B",  # rouge
@@ -327,6 +329,7 @@ class GraphWindow(QMainWindow):
             ("Nouveau graphe", self.clear_graph),
             ("Sauvegarder", self.save_graph),
             ("Charger", self.load_graph),
+            ("Exporter en HTML", self.export_html),
         ):
             button = QPushButton(text)
             button.clicked.connect(callback)
@@ -657,6 +660,35 @@ class GraphWindow(QMainWindow):
             return
         self.current_path = path
         self.setWindowTitle(f"Graphe — {path.stem}")
+
+    def export_html(self) -> None:
+        suggested_path = self.current_path.with_suffix(".html") if self.current_path else self.graph_dir / "graphe.html"
+        filename, _ = QFileDialog.getSaveFileName(self, "Exporter le graphe en HTML", str(suggested_path), "Page HTML (*.html)")
+        if not filename:
+            return
+        path = Path(filename)
+        if path.suffix.lower() not in {".html", ".htm"}:
+            path = path.with_suffix(".html")
+        try:
+            payload = self._serialize()
+            for raw in payload["nodes"]:
+                item = self.nodes[raw["id"]]
+                raw["color"] = item.brush().color().name()
+                raw["textColor"] = item.label.brush().color().name()
+            # Copy edge dictionaries: _serialize() returns their live data via vars().
+            payload["edges"] = [
+                {
+                    **raw,
+                    "color": self.edges[raw["id"]].pen().color().name(),
+                    "dash": ("", "8 4", "2 4", "8 4 2 4")[_stable_index(raw["type"], len(EDGE_COLORS)) % len(EDGE_STYLES)],
+                }
+                for raw in payload["edges"]
+            ]
+            path.write_text(render_graph_html(payload, path.stem), encoding="utf-8")
+        except Exception as exc:
+            QMessageBox.critical(self, "Export HTML impossible", str(exc))
+            return
+        QMessageBox.information(self, "Export HTML", f"Graphe exporté dans :\n{path}\n\nOuvrez ce fichier dans un navigateur pour explorer le graphe, même sans connexion Internet.")
 
     def load_graph(self) -> None:
         filename, _ = QFileDialog.getOpenFileName(self, "Charger un graphe", str(self.graph_dir), "Graphes JSON (*.json)")
