@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QAbstractItemView, QFileSystemModel,
 
 from app.core.chapter_ordering import ChapterOrderingError, renumber_chapters
 from app.core.latex_exporter import LatexProjectExporter
+from app.core.worldbuilding import WORLD_DIRNAME
 
 
 class FileTree(QTreeView):
@@ -33,6 +34,8 @@ class FileTree(QTreeView):
         self.model = QFileSystemModel(self)
         self.model.setReadOnly(False)
         self.model.fileRenamed.connect(self._on_file_renamed)
+        self.model.directoryLoaded.connect(self._hide_worldbuilding_directory)
+        self.model.rowsInserted.connect(self._on_rows_inserted)
         self.setModel(self.model)
 
         self.setHeaderHidden(False)
@@ -56,6 +59,17 @@ class FileTree(QTreeView):
         self.project_root = project_root.resolve()
         self.model.setRootPath(str(self.project_root))
         self.setRootIndex(self.model.index(str(self.project_root)))
+        self._hide_worldbuilding_directory(str(self.project_root))
+
+    def _hide_worldbuilding_directory(self, directory: str) -> None:
+        if Path(directory).resolve() != self.project_root:
+            return
+        index = self.model.index(str(self.project_root / WORLD_DIRNAME))
+        if index.isValid():
+            self.setRowHidden(index.row(), index.parent(), True)
+
+    def _on_rows_inserted(self, _parent, _first: int, _last: int) -> None:
+        QTimer.singleShot(0, lambda: self._hide_worldbuilding_directory(str(self.project_root)))
 
     def _on_double_clicked(self, index) -> None:  # Qt index type
         self._single_click_timer.stop()

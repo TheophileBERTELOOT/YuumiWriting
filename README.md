@@ -8,6 +8,27 @@ Prototype Python/PySide6 d'un éditeur de texte pour roman avec :
 - indicateurs d'écriture à droite ;
 - architecture modulaire pour ajouter des analyseurs de style.
 
+Les menus suivent les étapes du livre : **Univers et planification** ouvre un
+espace séparé, avec une carte de l'univers enregistrée par projet, une arborescence
+de notes dans le dossier `Worldbuilding` et l'accès au graphe existant. Sélectionnez
+une carte pour ajouter, modifier ou supprimer une branche, ou pour la valider.
+Les types de fiches (personnage, lieu, intrigue et autres) proposent chacun une
+trame de notes. Les types graphe, frise chronologique, hiérarchie, tableau et image
+ouvrent chacun leur outil. Dans les champs de texte, tapez `#` pour insérer une
+référence vers un élément de la carte ; un clic permet de l'ouvrir. Les rubriques
+servent à organiser l'arbre. La validation d'une
+branche s'applique à tous ses descendants. Les dossiers et éléments proposés sont
+à adapter au roman.
+
+Le bouton **Exporter le rapport PDF** rassemble la carte, les fiches, les outils
+enregistrés et les autres notes de planification. Son sommaire et les références
+pointent vers les sections correspondantes. Si des documents ouverts ont des
+modifications non enregistrées, l'application propose de les sauvegarder avant l'export.
+**Écriture** regroupe les statistiques du texte, la progression et
+les exports ; **Édition** rassemble les outils de révision, les analyses et le
+suivi des chapitres. Le menu **Ventes** réserve une place aux futurs outils.
+Les statistiques d'écriture et d'édition s'ouvrent séparément depuis leur menu.
+
 Dans la fenêtre **Graphe**, le bouton **Exporter en HTML** crée un fichier autonome
 à ouvrir dans un navigateur, même sans connexion Internet. Il conserve les positions,
 les couleurs et les notes du graphe. Cliquez sur les nœuds ou les liens pour consulter

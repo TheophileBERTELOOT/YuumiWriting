@@ -10,6 +10,7 @@ IGNORED_DIRECTORIES = {
     "__pycache__",
     "node_modules",
     "graphe",
+    "worldbuilding",
     "timeline",
     "progression",
     "analysesllm",

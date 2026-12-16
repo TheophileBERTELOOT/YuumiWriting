@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from app.analysis.registry import AnalyzerRegistry
 from app.analysis.analyzer_base import Indicator
+from app.analysis.basic_stats import BasicStatsAnalyzer
 from app.core.document_manager import DocumentManager
 from app.core.docx_exporter import DocxExportError, DocxProjectExporter
 from app.core.editing_progress import EditingProgressTracker
@@ -29,6 +30,7 @@ from app.core.latex_exporter import (
     ensure_project_latex_defaults,
 )
 from app.core.progression import ProgressTracker
+from app.core.phases import BookPhase
 from app.core.settings import AppSettings
 from app.core.text_corpus import TEXTS_DIRNAME
 from app.llm.registry import LLMAnalysisRegistry
@@ -38,10 +40,9 @@ from app.ui.editor import TextEditor
 from app.ui.editing_window import EditingWindow
 from app.ui.file_tree import FileTree
 from app.ui.folder_report import FolderReportWindow
-from app.ui.graph_window import GraphWindow
+from app.ui.worldbuilding_window import WorldbuildingWindow
 from app.ui.indicators_panel import IndicatorsPanel
 from app.ui.pdf_preview_window import PdfPreviewWindow
-from app.ui.timeline_window import TimelineWindow
 from app.ui.progression_window import ProgressionWindow
 
 
@@ -162,8 +163,7 @@ class MainWindow(QMainWindow):
         self._active_llm_fingerprint: tuple[str, str, int] | None = None
         self._pending_llm_request: tuple[LLMAnalysisStorage, Path, str] | None = None
         self.folder_report_window: FolderReportWindow | None = None
-        self.graph_windows: list[GraphWindow] = []
-        self.timeline_window: TimelineWindow | None = None
+        self.worldbuilding_windows: list[WorldbuildingWindow] = []
         self.progression_window: ProgressionWindow | None = None
         self.editing_window: EditingWindow | None = None
         self.pdf_preview_window: PdfPreviewWindow | None = None
@@ -221,9 +221,36 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
-        self._add_menu_separator(menu_bar)
+        self.worldbuilding_action = QAction(BookPhase.WORLD_BUILDING.value, self)
+        menu_bar.addAction(self.worldbuilding_action)
+        self.phase_menus = {phase: menu_bar.addMenu(phase.value) for phase in BookPhase if phase != BookPhase.WORLD_BUILDING}
+        writing_menu = self.phase_menus[BookPhase.WRITING]
+        editing_menu = self.phase_menus[BookPhase.EDITING]
+        sales_menu = self.phase_menus[BookPhase.SALES]
 
-        syntax_menu = menu_bar.addMenu("Syntaxe")
+        self.writing_progression_action = QAction("Statistiques d'écriture", self)
+        writing_menu.addAction(self.writing_progression_action)
+        self.folder_report_action = QAction("Rapport du dossier", self)
+        writing_menu.addAction(self.folder_report_action)
+        stats_menu = writing_menu.addMenu("Statistiques du texte")
+        self._add_group_selector(stats_menu, "stats")
+
+        self.editing_action = QAction("Édition des chapitres", self)
+        editing_menu.addAction(self.editing_action)
+        self.editing_progression_action = QAction("Statistiques d'édition", self)
+        editing_menu.addAction(self.editing_progression_action)
+        editing_menu.addSeparator()
+        self.find_replace_action = QAction("Rechercher et remplacer...", self)
+        self.find_replace_action.setShortcut(QKeySequence.Find)
+        editing_menu.addAction(self.find_replace_action)
+        self.find_synonyms_action = QAction("Trouver synonyme", self)
+        self.find_synonyms_action.setShortcut("Ctrl+L")
+        editing_menu.addAction(self.find_synonyms_action)
+        self.reformulate_action = QAction("Reformuler la sélection", self)
+        self.reformulate_action.setShortcut("Ctrl+R")
+        editing_menu.addAction(self.reformulate_action)
+        editing_menu.addSeparator()
+        syntax_menu = editing_menu.addMenu("Syntaxe")
 
         self.analyze_action = QAction("Rafraîchir l'analyse", self)
         self.analyze_action.setShortcut("Ctrl+Shift+R")
@@ -231,18 +258,21 @@ class MainWindow(QMainWindow):
         syntax_menu.addSeparator()
         self._add_group_selector(syntax_menu, "syntax")
 
-        repetition_menu = menu_bar.addMenu("Répétition")
+        repetition_menu = editing_menu.addMenu("Répétition")
         self._add_group_selector(repetition_menu, "repetition")
         repetition_indicators = {
             "Répétition de phrases",
             "Répétition de mots",
         }
-        grammar_menu = menu_bar.addMenu("Grammaire")
+        grammar_menu = editing_menu.addMenu("Grammaire")
         self._add_group_selector(grammar_menu, "grammar")
         grammar_indicators = {"Nature"}
 
         for indicator_name in self.analyzers.available_indicator_names():
-            if indicator_name in repetition_indicators:
+            if indicator_name in BasicStatsAnalyzer.INDICATOR_NAMES:
+                target_menu = stats_menu
+                group_name = "stats"
+            elif indicator_name in repetition_indicators:
                 target_menu = repetition_menu
                 group_name = "repetition"
             elif indicator_name in grammar_indicators:
@@ -265,7 +295,7 @@ class MainWindow(QMainWindow):
             self.analysis_group_actions[group_name].append(action)
             target_menu.addAction(action)
 
-        llm_menu = menu_bar.addMenu("Analyses IA")
+        llm_menu = editing_menu.addMenu("Analyses IA")
         self._add_group_selector(llm_menu, "llm")
         if not self.llm_registry.definitions:
             empty_llm_action = QAction("Aucune analyse configurée", self)
@@ -285,37 +315,19 @@ class MainWindow(QMainWindow):
             self.analysis_group_actions["llm"].append(action)
             llm_menu.addAction(action)
 
-        self._add_menu_separator(menu_bar)
-        editing_menu = menu_bar.addMenu("Édition")
-        self.find_replace_action = QAction("Rechercher et remplacer...", self)
-        self.find_replace_action.setShortcut(QKeySequence.Find)
-        editing_menu.addAction(self.find_replace_action)
-        self.find_synonyms_action = QAction("Trouver synonyme", self)
-        self.find_synonyms_action.setShortcut("Ctrl+L")
-        editing_menu.addAction(self.find_synonyms_action)
-        self.reformulate_action = QAction("Reformuler la sélection", self)
-        self.reformulate_action.setShortcut("Ctrl+R")
-        editing_menu.addAction(self.reformulate_action)
-        editing_menu.addSeparator()
-        self.editing_action = QAction("Édition des chapitres", self)
-        editing_menu.addAction(self.editing_action)
-        self._add_menu_separator(menu_bar)
-        self.folder_report_action = QAction("Rapport du dossier", self)
-        menu_bar.addAction(self.folder_report_action)
-        self.graph_action = QAction("Graphe", self)
-        self.graph_action.setToolTip("Ouvrir un graphe dans une nouvelle fenêtre indépendante")
-        menu_bar.addAction(self.graph_action)
-        self.timeline_action = QAction("Timeline", self)
-        menu_bar.addAction(self.timeline_action)
-        self.progression_action = QAction("Progression", self)
-        menu_bar.addAction(self.progression_action)
-        self._add_menu_separator(menu_bar)
+        empty_sales = QAction("Aucun outil de vente disponible", self)
+        empty_sales.setEnabled(False)
+        sales_menu.addAction(empty_sales)
         view_menu = menu_bar.addMenu("Affichage")
         self.dark_mode_action = QAction("Mode sombre", self)
         self.dark_mode_action.setCheckable(True)
         self.dark_mode_action.setChecked(self.dark_mode)
         view_menu.addAction(self.dark_mode_action)
         self._build_export_pdf_corner(menu_bar)
+        export_menu = writing_menu.addMenu("Exporter le manuscrit")
+        export_menu.addAction(self.export_pdf_action)
+        export_menu.addAction(self.export_docx_action)
+        export_menu.addAction(self.preview_pdf_action)
 
     def _build_export_pdf_corner(self, menu_bar) -> None:
         corner = QWidget(self)
@@ -366,12 +378,6 @@ class MainWindow(QMainWindow):
         menu.addAction(selector)
         menu.addSeparator()
 
-    def _add_menu_separator(self, menu_bar) -> None:
-        """Ajoute un séparateur que QMenuBar dessine comme un élément natif."""
-        separator = QAction("│", menu_bar)
-        separator.setToolTip("")
-        menu_bar.addAction(separator)
-
     def _build_layout(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.file_tree)
@@ -401,9 +407,13 @@ class MainWindow(QMainWindow):
         self.reformulate_action.triggered.connect(self.reformulate_selected_sentence)
         self.analyze_action.triggered.connect(self.refresh_indicators)
         self.folder_report_action.triggered.connect(self.open_folder_report)
-        self.graph_action.triggered.connect(self.open_graph)
-        self.timeline_action.triggered.connect(self.open_timeline)
-        self.progression_action.triggered.connect(self.open_progression)
+        self.worldbuilding_action.triggered.connect(self.open_worldbuilding)
+        self.writing_progression_action.triggered.connect(
+            lambda: self.open_progression(BookPhase.WRITING)
+        )
+        self.editing_progression_action.triggered.connect(
+            lambda: self.open_progression(BookPhase.EDITING)
+        )
         self.editing_action.triggered.connect(self.open_editing)
         self.export_pdf_action.triggered.connect(self.export_project_pdf)
         self.export_docx_action.triggered.connect(self.export_project_docx)
@@ -415,6 +425,13 @@ class MainWindow(QMainWindow):
             QMainWindow {
                 background: #202124;
             }
+            QWidget#worldbuildingRoot QLabel, QWidget#objectRoot QLabel {
+                color: #eeeeee;
+            }
+            QDialog#worldbuildingNodeDialog { background: #26272d; color: #eeeeee; }
+            QDialog#worldbuildingNodeDialog QLabel { color: #eeeeee; }
+            QDialog#worldbuildingNodeDialog QComboBox { background: #33343a; color: #eeeeee; border: 1px solid #555862; padding: 5px; }
+            QDialog#worldbuildingNodeDialog QAbstractItemView { background: #33343a; color: #eeeeee; selection-background-color: #526b8e; }
             QMenuBar {
                 background: #2d2e33;
                 color: white;
@@ -471,6 +488,11 @@ class MainWindow(QMainWindow):
                 border: none;
                 selection-background-color: #d9c7a3;
             }
+            QPlainTextEdit, QTableWidget {
+                background: #1e1f22;
+                color: #e8e6e3;
+                selection-background-color: #405674;
+            }
             QTreeView {
                 background: #26272b;
                 color: #eeeeee;
@@ -520,6 +542,7 @@ class MainWindow(QMainWindow):
             """
         light_style = """
             QMainWindow { background: #f3f3f3; }
+            QWidget#worldbuildingRoot QLabel, QWidget#objectRoot QLabel { color: #202124; }
             QMenuBar, QWidget#topBarExportGroup, QStatusBar {
                 background: #f7f7f7; color: #202124;
             }
@@ -555,13 +578,15 @@ class MainWindow(QMainWindow):
         self._apply_styles()
         for window in (
             self.folder_report_window,
-            *self.graph_windows,
-            self.timeline_window,
+            *self.worldbuilding_windows,
             self.progression_window,
             self.editing_window,
             self.pdf_preview_window,
         ):
             if window is not None:
+                window.setStyleSheet(self.styleSheet())
+        for world in self.worldbuilding_windows:
+            for window in (*world.object_windows.values(), *world.node_graphs.values(), *world.graph_windows):
                 window.setStyleSheet(self.styleSheet())
 
     def _toggle_indicator(
@@ -726,32 +751,28 @@ class MainWindow(QMainWindow):
         self.folder_report_window.raise_()
         self.folder_report_window.activateWindow()
 
-    def open_graph(self) -> None:
-        window = GraphWindow(
-            self.file_tree.project_root,
-            self.styleSheet(),
-        )
-        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.graph_windows.append(window)
-        window.destroyed.connect(lambda: self.graph_windows.remove(window))
+    def open_worldbuilding(self) -> None:
+        project_root = self.file_tree.project_root.resolve()
+        window = next((w for w in self.worldbuilding_windows if w.project_root == project_root), None)
+        if window is None:
+            try:
+                window = WorldbuildingWindow(project_root, self.styleSheet())
+            except OSError as exc:
+                QMessageBox.critical(self, "Univers et planification", f"Impossible d'ouvrir cet espace : {exc}")
+                return
+            window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self.worldbuilding_windows.append(window)
+            window.destroyed.connect(lambda: self.worldbuilding_windows.remove(window))
         window.show()
         window.raise_()
         window.activateWindow()
 
-    def open_timeline(self) -> None:
-        self.timeline_window = TimelineWindow(
-            self.file_tree.project_root,
-            self.styleSheet(),
-        )
-        self.timeline_window.show()
-        self.timeline_window.raise_()
-        self.timeline_window.activateWindow()
-
-    def open_progression(self) -> None:
+    def open_progression(self, phase: BookPhase = BookPhase.WRITING) -> None:
         self.progression_window = ProgressionWindow(
             self.file_tree.project_root,
             self.settings.accepted_extensions,
             self.styleSheet(),
+            phase=phase,
         )
         self.progression_window.show()
         self.progression_window.raise_()

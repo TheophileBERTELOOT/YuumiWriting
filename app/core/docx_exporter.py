@@ -68,7 +68,7 @@ class DocxProjectExporter:
         source = re.sub(r"\\scenechange\b", "\n\n[[SCENECHANGE]]* * *\n\n", source)
         source = re.sub(r"\\(?:chapter|chapter\*)\{([^{}]*)\}", r"\n\n[[HEADING]]\1\n\n", source)
         source = re.sub(r"\\chaptersubtitle\{([^{}]*)\}", r"\n\n[[SUBTITLE]]\1\n\n", source)
-        dialogue_template = r"“\1”" if language.casefold() == "en" else r"— \1"
+        dialogue_template = "\n\n" + (r"“\1”" if language.casefold() == "en" else r"— \1")
         source = re.sub(r"\\rep\{([^{}]*)\}", dialogue_template, source)
         source = re.sub(r"\\(?:textit|emph)\{([^{}]*)\}", r"\1", source)
         source = re.sub(r"\\(?:textbf|textsc)\{([^{}]*)\}", r"\1", source)

@@ -25,7 +25,8 @@ class DocxExporterTest(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 document = archive.read("word/document.xml").decode("utf-8")
             self.assertIn("Le début", document)
-            self.assertIn("Bonjour — Yuumi.", document)
+            self.assertIn('>Bonjour</w:t>', document)
+            self.assertIn('>— Yuumi.</w:t>', document)
             self.assertIn("* * *", document)
             self.assertIn('<w:jc w:val="center"/>', document)
 

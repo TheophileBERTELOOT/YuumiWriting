@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.editing_progress import EditingProgressTracker
+from app.core.phases import BookPhase
 from app.core.progression import ProgressRecord, ProgressTracker
 
 
@@ -401,11 +402,14 @@ class CollapsibleSection(QWidget):
 
 
 class ProgressionWindow(QMainWindow):
-    def __init__(self, project_root: Path, extensions: tuple[str, ...], stylesheet: str = "") -> None:
+    def __init__(self, project_root: Path, extensions: tuple[str, ...], stylesheet: str = "", *, phase: BookPhase = BookPhase.WRITING) -> None:
         super().__init__()
+        if phase not in (BookPhase.WRITING, BookPhase.EDITING):
+            raise ValueError("Les statistiques ne sont disponibles que pour l'écriture et l'édition.")
+        self.phase = phase
         self.tracker = ProgressTracker(project_root, extensions)
         self.editing_tracker = EditingProgressTracker(project_root, extensions)
-        self.setWindowTitle(f"Progression — {project_root.name}")
+        self.setWindowTitle(f"Statistiques — {phase.value} — {project_root.name}")
         self.resize(1320, 900)
         self.setMinimumWidth(1180)
         self.setStyleSheet(
@@ -479,8 +483,10 @@ class ProgressionWindow(QMainWindow):
         self.chart_layout = QVBoxLayout(self.chart_container)
         self.writing_section = CollapsibleSection("Écriture", True)
         self.editing_section = CollapsibleSection("Édition", True)
-        self.chart_layout.addWidget(self.writing_section)
-        self.chart_layout.addWidget(self.editing_section)
+        self.chart_layout.addWidget(
+            self.writing_section if phase == BookPhase.WRITING else self.editing_section
+        )
+        self.summary.setVisible(phase == BookPhase.WRITING)
         self.chart_layout.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -571,6 +577,10 @@ class ProgressionWindow(QMainWindow):
         return records
 
     def refresh_report(self) -> None:
+        if self.phase == BookPhase.EDITING:
+            self._clear_layout(self.editing_section.content_layout)
+            self._populate_editing_section()
+            return
         try:
             records = self.tracker.load_records()
         except Exception as exc:
@@ -580,7 +590,6 @@ class ProgressionWindow(QMainWindow):
         if showing_placeholders:
             records = self._placeholder_records()
         self._clear_layout(self.writing_section.content_layout)
-        self._clear_layout(self.editing_section.content_layout)
         total_written = sum(record.words_written for record in records)
         total_changed = sum(record.words_changed for record in records)
         total_added = sum(record.words_added for record in records)
@@ -610,7 +619,6 @@ class ProgressionWindow(QMainWindow):
         self.writing_section.content_layout.addWidget(StackedBarChart("Mots remaniés par semaine", changed_weekly[-16:]))
         self.writing_section.content_layout.addWidget(StackedBarChart("Mots remaniés par mois", changed_monthly[-12:]))
         self.writing_section.content_layout.addWidget(BarChart("Nombre de mots par fichier", files, horizontal=True))
-        self._populate_editing_section()
 
     def _populate_editing_section(self) -> None:
         try:

@@ -15,8 +15,11 @@ IGNORED_LATEX_DIRECTORIES = {BUILD_DIRNAME.casefold(), "notes"}
 YUUMI_INLINE_COMMANDS = ("rep", "scenechange", "chaptersubtitle")
 OLD_REP_COMMAND = r"\newcommand{\rep}[1]{\par\noindent--- #1\par}"
 INLINE_REP_COMMAND = r"\newcommand{\rep}[1]{--- #1}"
-LANGUAGE_AWARE_REP_COMMAND = (
+INLINE_LANGUAGE_AWARE_REP_COMMAND = (
     r"\newcommand{\rep}[1]{\ifthenelse{\equal{\yuumilanguage}{en}}{``#1''}{--- #1}}"
+)
+LANGUAGE_AWARE_REP_COMMAND = (
+    r"\newcommand{\rep}[1]{\par\noindent\ifthenelse{\equal{\yuumilanguage}{en}}{``#1''}{--- #1}}"
 )
 OLD_SCENECHANGE_COMMAND = r"\newcommand{\scenechange}{\par\bigskip\begin{center}* * *\end{center}\bigskip\par}"
 CENTERED_SCENECHANGE_COMMAND = r"\newcommand{\scenechange}{\par\bigskip\noindent\hfill * * *\hfill\null\par\bigskip}"
@@ -54,7 +57,7 @@ DEFAULT_COMMANDS = r"""% YuumiWriting language: use fr or en
   {0pt}
   {}
 
-\newcommand{\rep}[1]{\ifthenelse{\equal{\yuumilanguage}{en}}{``#1''}{--- #1}}
+\newcommand{\rep}[1]{\par\noindent\ifthenelse{\equal{\yuumilanguage}{en}}{``#1''}{--- #1}}
 \newcommand{\scenechange}{\par\bigskip\noindent\hfill * * *\hfill\null\par\bigskip}
 \newcommand{\chaptersubtitle}[1]{\begin{center}\large\itshape #1\end{center}\medskip}
 """
@@ -200,6 +203,9 @@ def ensure_project_latex_defaults(project_root: Path) -> Path:
             changed = True
         if INLINE_REP_COMMAND in content:
             content = content.replace(INLINE_REP_COMMAND, LANGUAGE_AWARE_REP_COMMAND)
+            changed = True
+        if INLINE_LANGUAGE_AWARE_REP_COMMAND in content:
+            content = content.replace(INLINE_LANGUAGE_AWARE_REP_COMMAND, LANGUAGE_AWARE_REP_COMMAND)
             changed = True
         if LANGUAGE_CONFIG_MARKER not in content:
             content = LANGUAGE_CONFIG_COMMANDS + content.lstrip()

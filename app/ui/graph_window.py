@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.graph_html_exporter import render_graph_html
+from app.ui.worldbuilding_references import ReferenceEditor
 
 
 NODE_COLORS = (
@@ -117,7 +119,7 @@ class NodePickerCombo(QComboBox):
 
 
 class NodeDialog(QDialog):
-    def __init__(self, types: set[str], name: str = "", node_type: str = "", text: str = "", parent=None) -> None:
+    def __init__(self, types: set[str], name: str = "", node_type: str = "", text: str = "", parent=None, *, reference_nodes=None, reference_callback=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Nœud")
         self.resize(430, 330)
@@ -125,7 +127,10 @@ class NodeDialog(QDialog):
         self.name_edit = QLineEdit(name)
         self.type_combo = QComboBox()
         _fill_combo(self.type_combo, types, node_type)
-        self.text_edit = QTextEdit(text)
+        self.text_edit = ReferenceEditor(reference_nodes) if reference_nodes else QTextEdit()
+        self.text_edit.setPlainText(text)
+        if reference_nodes and reference_callback:
+            self.text_edit.referenceActivated.connect(reference_callback)
         self.text_edit.setPlaceholderText("Notes, description, informations libres…")
         layout.addRow("Nom :", self.name_edit)
         layout.addRow("Type :", self.type_combo)
@@ -146,7 +151,7 @@ class NodeDialog(QDialog):
 
 
 class EdgeDialog(QDialog):
-    def __init__(self, nodes: list[tuple[str, str, str]], types: set[str], source_id: str = "", target_id: str = "", edge_type: str = "", text: str = "", parent=None) -> None:
+    def __init__(self, nodes: list[tuple[str, str, str]], types: set[str], source_id: str = "", target_id: str = "", edge_type: str = "", text: str = "", parent=None, *, reference_nodes=None, reference_callback=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Arête")
         self.resize(520, 360)
@@ -155,7 +160,10 @@ class EdgeDialog(QDialog):
         self.target_combo = NodePickerCombo(nodes, target_id)
         self.type_combo = QComboBox()
         _fill_combo(self.type_combo, types, edge_type)
-        self.text_edit = QTextEdit(text)
+        self.text_edit = ReferenceEditor(reference_nodes) if reference_nodes else QTextEdit()
+        self.text_edit.setPlainText(text)
+        if reference_nodes and reference_callback:
+            self.text_edit.referenceActivated.connect(reference_callback)
         self.text_edit.setPlaceholderText("Notes, description, informations libres…")
         layout.addRow("Nœud de départ :", self.source_combo)
         layout.addRow("Nœud d’arrivée :", self.target_combo)
@@ -303,15 +311,19 @@ class GraphView(QGraphicsView):
 
 
 class GraphWindow(QMainWindow):
-    def __init__(self, project_root: Path, stylesheet: str = "") -> None:
+    def __init__(self, project_root: Path, stylesheet: str = "", *, reference_nodes=None, reference_callback=None, bound_path: Path | None = None) -> None:
         super().__init__()
         self.graph_dir = project_root / "graphe"
         self.graph_dir.mkdir(parents=True, exist_ok=True)
         self.current_path: Path | None = None
+        self.bound_path = bound_path
+        self.reference_nodes = reference_nodes
+        self.reference_callback = reference_callback
         self.nodes: dict[str, NodeItem] = {}
         self.edges: dict[str, EdgeItem] = {}
         self._node_type_colors: dict[str, str] = {}
         self._next_id = 1
+        self._saved_snapshot = {"version": 1, "nodes": [], "edges": []}
         self.setWindowTitle("Graphe")
         self.resize(1100, 760)
         if stylesheet:
@@ -384,7 +396,7 @@ class GraphWindow(QMainWindow):
             item.refresh()
 
     def create_node(self) -> None:
-        dialog = NodeDialog(self.node_types(), parent=self)
+        dialog = NodeDialog(self.node_types(), parent=self, reference_nodes=self.reference_nodes, reference_callback=self.reference_callback)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         name, node_type, text = dialog.values()
@@ -398,7 +410,7 @@ class GraphWindow(QMainWindow):
 
     def edit_node(self, node_id: str) -> None:
         item = self.nodes[node_id]
-        dialog = NodeDialog(self.node_types(), item.data.name, item.data.type, item.data.text, self)
+        dialog = NodeDialog(self.node_types(), item.data.name, item.data.type, item.data.text, self, reference_nodes=self.reference_nodes, reference_callback=self.reference_callback)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             item.data.name, item.data.type, item.data.text = dialog.values()
             self._refresh_node_colors()
@@ -411,7 +423,7 @@ class GraphWindow(QMainWindow):
         selected_nodes = [item for item in self.scene.selectedItems() if isinstance(item, NodeItem)]
         source_id = selected_nodes[0].data.id if selected_nodes else ""
         target_id = selected_nodes[1].data.id if len(selected_nodes) > 1 else ""
-        dialog = EdgeDialog(node_choices, self.edge_types(), source_id, target_id, parent=self)
+        dialog = EdgeDialog(node_choices, self.edge_types(), source_id, target_id, parent=self, reference_nodes=self.reference_nodes, reference_callback=self.reference_callback)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         source, target, edge_type, text = dialog.values()
@@ -423,7 +435,7 @@ class GraphWindow(QMainWindow):
     def edit_edge(self, edge_id: str) -> None:
         item = self.edges[edge_id]
         choices = [(node.data.id, node.data.name, node.data.type) for node in self.nodes.values()]
-        dialog = EdgeDialog(choices, self.edge_types(), item.data.source, item.data.target, item.data.type, item.data.text, self)
+        dialog = EdgeDialog(choices, self.edge_types(), item.data.source, item.data.target, item.data.type, item.data.text, self, reference_nodes=self.reference_nodes, reference_callback=self.reference_callback)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         source, target, edge_type, text = dialog.values()
@@ -630,7 +642,7 @@ class GraphWindow(QMainWindow):
         self.nodes.clear()
         self.edges.clear()
         self._node_type_colors.clear()
-        self.current_path = None
+        self.current_path = self.bound_path
         self._next_id = 1
         self.setWindowTitle("Graphe")
 
@@ -644,12 +656,12 @@ class GraphWindow(QMainWindow):
             "edges": [vars(edge.data) for edge in self.edges.values()],
         }
 
-    def save_graph(self) -> None:
+    def save_graph(self) -> bool:
         path = self.current_path
         if path is None:
             filename, _ = QFileDialog.getSaveFileName(self, "Sauvegarder le graphe", str(self.graph_dir / "graphe.json"), "Graphes JSON (*.json)")
             if not filename:
-                return
+                return False
             path = Path(filename)
             if path.suffix.lower() != ".json":
                 path = path.with_suffix(".json")
@@ -657,9 +669,11 @@ class GraphWindow(QMainWindow):
             path.write_text(json.dumps(self._serialize(), ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as exc:
             QMessageBox.critical(self, "Sauvegarde impossible", str(exc))
-            return
+            return False
         self.current_path = path
+        self._saved_snapshot = deepcopy(self._serialize())
         self.setWindowTitle(f"Graphe — {path.stem}")
+        return True
 
     def export_html(self) -> None:
         suggested_path = self.current_path.with_suffix(".html") if self.current_path else self.graph_dir / "graphe.html"
@@ -690,10 +704,11 @@ class GraphWindow(QMainWindow):
             return
         QMessageBox.information(self, "Export HTML", f"Graphe exporté dans :\n{path}\n\nOuvrez ce fichier dans un navigateur pour explorer le graphe, même sans connexion Internet.")
 
-    def load_graph(self) -> None:
-        filename, _ = QFileDialog.getOpenFileName(self, "Charger un graphe", str(self.graph_dir), "Graphes JSON (*.json)")
+    def load_graph(self, filename: str | None = None) -> bool:
         if not filename:
-            return
+            filename, _ = QFileDialog.getOpenFileName(self, "Charger un graphe", str(self.graph_dir), "Graphes JSON (*.json)")
+        if not filename:
+            return False
         try:
             payload = json.loads(Path(filename).read_text(encoding="utf-8"))
             nodes = payload.get("nodes", [])
@@ -725,8 +740,20 @@ class GraphWindow(QMainWindow):
             self._next_id = max(numeric_ids, default=0) + 1
         except Exception as exc:
             QMessageBox.critical(self, "Chargement impossible", str(exc))
-            return
-        self.current_path = Path(filename)
+            return False
+        self.current_path = self.bound_path or Path(filename)
+        if not self.bound_path or Path(filename) == self.bound_path:
+            self._saved_snapshot = deepcopy(self._serialize())
         self.setWindowTitle(f"Graphe — {self.current_path.stem}")
         if self.nodes:
             self.view.fitInView(self.scene.itemsBoundingRect().adjusted(-80, -80, 80, 80), Qt.AspectRatioMode.KeepAspectRatio)
+        return True
+
+    def closeEvent(self, event) -> None:
+        if self.bound_path and self._serialize() != self._saved_snapshot:
+            choice = QMessageBox.question(self, "Graphe modifié", "Enregistrer les modifications du graphe ?",
+                                          QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
+            if choice == QMessageBox.StandardButton.Cancel or (choice == QMessageBox.StandardButton.Save and not self.save_graph()):
+                event.ignore()
+                return
+        event.accept()
