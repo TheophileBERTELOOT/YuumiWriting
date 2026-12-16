@@ -28,7 +28,7 @@ class NodeDialog(QDialog):
     def __init__(self, parent=None, node=None):
         super().__init__(parent)
         self.setObjectName("worldbuildingNodeDialog")
-        self.setWindowTitle("Modifier l'élément" if node else "Ajouter un élément")
+        self.setWindowTitle("Modifier le nom et le type" if node else "Ajouter un élément")
         layout = QFormLayout(self)
         self.name = QLineEdit(node["name"] if node else "")
         self.name.setPlaceholderText("Ex. : La cité engloutie")
@@ -39,7 +39,7 @@ class NodeDialog(QDialog):
             self.kind.setCurrentIndex(self.kind.findData(node["type"]))
         layout.addRow("Nom", self.name)
         layout.addRow("Type", self.kind)
-        hint = QLabel("Le type détermine l'outil utilisé. Une rubrique sert à organiser l'arbre.")
+        hint = QLabel("Chaque élément peut utiliser un outil, même s'il possède des branches. Une rubrique sert à organiser l'arbre.")
         hint.setWordWrap(True)
         layout.addRow(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -64,7 +64,7 @@ class TreeNodeItem(QGraphicsObject):
         self.expanded = expanded
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Cliquez pour sélectionner · double-cliquez pour ouvrir ou déplier")
+        self.setToolTip("Cliquez pour sélectionner · double-cliquez pour ouvrir l'outil ou déplier la rubrique")
 
     def boundingRect(self):
         return QRectF(-3, -3, self.WIDTH + 6, self.HEIGHT + 6)
@@ -105,8 +105,10 @@ class TreeView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setBackgroundBrush(QColor("#111b2b"))
         self.setStyleSheet("border: 1px solid #32435c; border-radius: 10px;")
+        self._pan_position = None
 
     def wheelEvent(self, event):
+        self._extend_navigation_area()
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
             if 0.15 < self.transform().m11() * factor < 3:
@@ -124,8 +126,14 @@ class TreeView(QGraphicsView):
             super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event):
+        self._extend_navigation_area()
         from app.ui.worldbuilding_references import REFERENCE
         item = self.itemAt(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and not isinstance(item, TreeNodeItem):
+            self._pan_position = event.position().toPoint()
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and isinstance(item, TreeNodeItem) and item.node.get("hierarchy"):
             matches = list(REFERENCE.finditer(item.node["name"]))
             local = item.mapFromScene(self.mapToScene(event.position().toPoint()))
@@ -135,6 +143,37 @@ class TreeView(QGraphicsView):
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._pan_position is not None:
+            self._extend_navigation_area()
+            position = event.position().toPoint()
+            delta = position - self._pan_position
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
+            self._pan_position = position
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._pan_position is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._pan_position = None
+            self.viewport().unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _extend_navigation_area(self):
+        """Agrandit l'espace navigable autour de la vue sans déplacer son centre."""
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        margin = max(visible.width(), visible.height(), 500)
+        required = visible.adjusted(-margin, -margin, margin, margin)
+        current = self.scene().sceneRect()
+        if not current.contains(required):
+            center = self.mapToScene(self.viewport().rect().center())
+            self.scene().setSceneRect(current.united(required))
+            self.centerOn(center)
 
 
 class WorldbuildingTree(QWidget):
@@ -152,12 +191,16 @@ class WorldbuildingTree(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         title = QLabel("<h1>Hiérarchie</h1>" if hierarchy else "<h1>La carte de votre univers</h1>")
         layout.addWidget(title)
-        subtitle = QLabel("Sélectionnez une carte pour la compléter ou développer sa branche. Glissez le fond pour naviguer · Ctrl + molette pour zoomer.")
+        subtitle = QLabel(
+            "Sélectionnez une carte pour la modifier ou développer sa branche. Glissez le fond pour naviguer · Ctrl + molette pour zoomer."
+            if hierarchy else
+            "Sélectionnez une carte pour modifier son type, ouvrir son outil ou développer sa branche. Glissez le fond pour naviguer · Ctrl + molette pour zoomer."
+        )
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
         toolbar = QHBoxLayout()
         self.add_button = QPushButton("+ Ajouter un élément")
-        self.edit_button = QPushButton("Modifier")
+        self.edit_button = QPushButton("Modifier" if hierarchy else "Modifier nom / type")
         self.delete_button = QPushButton("Supprimer")
         self.expand_button = QPushButton("Déplier")
         self.done_button = QPushButton("Valider")
@@ -313,15 +356,20 @@ class WorldbuildingTree(QWidget):
 
     def _open_selected(self):
         node = self.node()
-        if node and NODE_TYPES[node["type"]][1] is not None:
-            self.open_node.emit(node)
+        if node and not self.hierarchy:
+            if NODE_TYPES[node["type"]][1] is None:
+                self.edit_node()
+            else:
+                self.open_node.emit(node)
 
     def _double_click(self, node):
         self.selected_id = node["id"]
-        if node["children"]:
-            self.toggle_expanded()
-        else:
+        if not self.hierarchy and NODE_TYPES[node["type"]][1] is not None:
             self._open_selected()
+        elif node["children"]:
+            self.toggle_expanded()
+        elif not self.hierarchy:
+            self.edit_node()
 
     def _hierarchy_reference_clicked(self, references):
         if len(references) == 1:
@@ -347,7 +395,8 @@ class WorldbuildingTree(QWidget):
         self.expand_button.setEnabled(bool(node and node["children"]))
         self.expand_button.setText("Replier" if node and node["id"] in self.expanded else "Déplier")
         self.done_button.setText("Annuler la validation" if node and is_done(node) else "Valider la branche")
-        self.open_button.setEnabled(bool(node and NODE_TYPES[node["type"]][1] is not None))
+        self.open_button.setEnabled(bool(node and not self.hierarchy))
+        self.open_button.setText("Choisir un outil" if node and NODE_TYPES[node["type"]][1] is None else "Ouvrir l'outil")
         if node:
             leaves = [item for item in walk(self.tree) if not item["children"]]
             if self.hierarchy:
@@ -391,7 +440,8 @@ class WorldbuildingTree(QWidget):
             self.selected_id = self.tree["id"]
             selected_item = next(item for item in self.scene.items() if isinstance(item, TreeNodeItem) and item.node["id"] == self.selected_id)
         selected_item.setSelected(True)
-        self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-100, -100, 100, 100))
+        content_bounds = self.scene.itemsBoundingRect().adjusted(-1500, -1500, 1500, 1500)
+        self.scene.setSceneRect(self.scene.sceneRect().united(content_bounds))
         self.scene.blockSignals(False)
         self._update_buttons()
 

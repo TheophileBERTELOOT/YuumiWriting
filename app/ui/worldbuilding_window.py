@@ -4,7 +4,7 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import QDir, Qt, QUrl
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFileSystemModel, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox,
     QPushButton, QSplitter, QStackedWidget, QTreeView,
@@ -92,17 +92,51 @@ class WorldbuildingWindow(QMainWindow):
         self.note_title = QLabel()
         self.note_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         note_header.addWidget(self.note_title, 1)
+        self.markdown_preview_button = QPushButton("Aperçu Markdown")
+        self.markdown_preview_button.setCheckable(True)
+        self.markdown_preview_button.toggled.connect(self._toggle_markdown_preview)
+        note_header.addWidget(self.markdown_preview_button)
         save = QPushButton("Enregistrer")
         save.clicked.connect(self.save_note)
         note_header.addWidget(save)
         note_layout.addLayout(note_header)
         self.note_editor = ReferenceEditor(self.reference_nodes)
         self.note_editor.referenceActivated.connect(self.open_reference)
-        self.note_editor.setPlaceholderText("Vos notes de planification… Tapez # pour référencer un élément de la carte.")
-        note_layout.addWidget(self.note_editor, 1)
+        self.note_editor.setPlaceholderText("Écrivez en Markdown… Tapez # pour référencer un élément de la carte.")
+        self.note_preview = QTextBrowser()
+        self.note_preview.setOpenLinks(False)
+        self.note_preview.anchorClicked.connect(self._open_preview_link)
+        self.note_views = QStackedWidget()
+        self.note_views.addWidget(self.note_editor)
+        self.note_views.addWidget(self.note_preview)
+        note_layout.addWidget(self.note_views, 1)
         self.pages.addWidget(note_page)
         self.save_shortcut = QShortcut(QKeySequence.StandardKey.Save, self)
         self.save_shortcut.activated.connect(self.save_note)
+
+    def _toggle_markdown_preview(self, enabled: bool) -> None:
+        if enabled:
+            self._refresh_markdown_preview()
+        self.note_views.setCurrentIndex(1 if enabled else 0)
+        self.markdown_preview_button.setText("Modifier le texte" if enabled else "Aperçu Markdown")
+        if not enabled:
+            self.note_editor.setFocus()
+
+    def _refresh_markdown_preview(self) -> None:
+        if self.current_path is not None:
+            self.note_preview.document().setBaseUrl(QUrl.fromLocalFile(str(self.current_path.parent) + "/"))
+        self.note_preview.setMarkdown(self.note_editor.toPlainText())
+        dark = self.note_preview.palette().color(QPalette.ColorRole.Base).lightness() < 128
+        link_color = "#8bc9ff" if dark else "#205c99"
+        self.note_preview.setHtml(self.note_preview.toHtml().replace("color:#0000ff", f"color:{link_color}"))
+
+    def _open_preview_link(self, url: QUrl) -> None:
+        if url.scheme() == "yuumi":
+            self.open_reference(url.path())
+        elif url.isRelative() and url.fragment() and not url.path():
+            self.note_preview.scrollToAnchor(url.fragment())
+        else:
+            QDesktopServices.openUrl(self.note_preview.document().baseUrl().resolved(url))
 
     def reference_nodes(self):
         return list(walk(self.tree_page.tree)) if self.tree_page.tree else []
@@ -303,6 +337,8 @@ class WorldbuildingWindow(QMainWindow):
         self.note_editor.setPlainText(text)
         self.note_editor.document().setModified(False)
         self.note_title.setText(resolved.relative_to(self.store.root).as_posix())
+        if self.markdown_preview_button.isChecked():
+            self._refresh_markdown_preview()
         self.pages.setCurrentIndex(1)
 
     def save_note(self) -> bool:

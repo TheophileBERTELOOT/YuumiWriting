@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import html
+import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from PySide6.QtCore import QMarginsF, QUrl
 from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
@@ -54,17 +57,43 @@ class WorldbuildingReport:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             raise ValueError(f"Impossible de lire {path.name} : {exc}") from exc
-        paragraphs = []
-        for line in text.splitlines():
-            if line.startswith("### "):
-                paragraphs.append(f"<h4>{self.text(line[4:])}</h4>")
-            elif line.startswith("## "):
-                paragraphs.append(f"<h3>{self.text(line[3:])}</h3>")
-            elif line.startswith("# "):
-                paragraphs.append(f"<h3>{self.text(line[2:])}</h3>")
-            else:
-                paragraphs.append(f"<p>{self.text(line) or '&nbsp;'}</p>")
-        return "".join(paragraphs) or "<p><i>Fiche vide.</i></p>"
+        if not text.strip():
+            return "<p><i>Fiche vide.</i></p>"
+        document = QTextDocument()
+        document.setMarkdown(text)
+        generated = document.toHtml()
+        match = re.search(r"<body\b[^>]*>(.*)</body>", generated, re.DOTALL)
+        body = match.group(1) if match else ""
+
+        def reference_link(match):
+            key = match.group(1)
+            node = self.nodes.get(key)
+            if node is None:
+                return re.sub(r"<[^>]*>", "", match.group(2)) + " (référence introuvable)"
+            return f'<a href="#node-{key}">{html.escape(node["name"])}</a>'
+
+        body = re.sub(r'#?<a href="yuumi:([a-zA-Z0-9_-]+)">(.*?)</a>', reference_link, body, flags=re.DOTALL)
+
+        def embed_image(match):
+            url = html.unescape(match.group(1))
+            parsed = urlparse(url)
+            if parsed.scheme not in ("", "file"):
+                return match.group(0)
+            image_path = Path(unquote(parsed.path))
+            if not image_path.is_absolute():
+                image_path = path.parent / image_path
+            image = QImage(str(image_path))
+            if image.isNull():
+                return match.group(0)
+            if image.width() > 600 or image.height() > 700:
+                from PySide6.QtCore import Qt
+                image = image.scaled(600, 700, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            name = hashlib.sha256(str(image_path.resolve()).encode("utf-8")).hexdigest()
+            resource = f"yuumi-note-image:{name}"
+            self.images[resource] = image
+            return f'src="{resource}" width="{image.width()}" height="{image.height()}"'
+
+        return re.sub(r'src="([^"]+)"', embed_image, body)
 
     def content(self, node):
         key, kind = node["id"], node["type"]

@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtCore import QPoint, Qt, QUrl
+from PySide6.QtTest import QTest
 
 from app.core.text_corpus import iter_text_files
 from app.core.worldbuilding import WorldbuildingStore
@@ -90,6 +92,61 @@ class WorldbuildingTest(unittest.TestCase):
             self.assertEqual(note.read_text(encoding="utf-8"), "Après")
             self.assertEqual([p.name for p in iter_text_files(root, (".txt", ".md"))], ["chapitre.txt"])
 
+    def test_existing_branch_can_have_a_type_and_open_its_tool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window = WorldbuildingWindow(root)
+            tree = window.tree_page
+            tree.selected_id = "intrigue"
+            original_children = [item["id"] for item in tree.node()["children"]]
+            with patch("app.ui.worldbuilding_tree.NodeDialog") as dialog:
+                dialog.return_value.exec.return_value = QDialog.DialogCode.Accepted
+                dialog.return_value.name.text.return_value = "Mon intrigue"
+                dialog.return_value.kind.currentData.return_value = "intrigue"
+                tree.edit_node()
+            branch = tree.node("intrigue")
+            self.assertEqual([item["id"] for item in branch["children"]], original_children)
+            tree._double_click(branch)
+            self.assertEqual(window.pages.currentIndex(), 1)
+            self.assertIn("## Enjeux et conflit", window.note_editor.toPlainText())
+            window.note_editor.setPlainText("Mon contenu")
+            self.assertTrue(window.save_note())
+            window.close()
+            window = WorldbuildingWindow(root)
+            branch = window.tree_page.node("intrigue")
+            self.assertEqual((branch["name"], branch["type"]), ("Mon intrigue", "intrigue"))
+            window.tree_page._double_click(branch)
+            self.assertEqual(window.note_editor.toPlainText(), "Mon contenu")
+            window.close()
+
+    def test_markdown_preview_preserves_unsaved_text_and_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window = WorldbuildingWindow(root)
+            note = window.store.root / "Lieux" / "ville.md"
+            note.write_text("original", encoding="utf-8")
+            window._open_note(note)
+            content = "# Ville\n\n**Ancienne**\n\n- Porte\n- Tour\n\n#[Intrigue](yuumi:intrigue)"
+            window.note_editor.selectAll()
+            window.note_editor.insertPlainText(content)
+            window.markdown_preview_button.click()
+            self.assertEqual(window.note_views.currentWidget(), window.note_preview)
+            rendered = window.note_preview.toHtml()
+            self.assertIn("<h1", rendered)
+            self.assertIn("font-weight:700", rendered)
+            self.assertIn("<ul", rendered)
+            self.assertIn('href="yuumi:intrigue"', rendered)
+            self.assertTrue(window.note_editor.document().isModified())
+            self.assertEqual(note.read_text(encoding="utf-8"), "original")
+            with patch.object(window, "open_reference") as open_reference:
+                window._open_preview_link(QUrl("yuumi:intrigue"))
+                open_reference.assert_called_once_with("intrigue")
+            self.assertTrue(window.save_note())
+            window.markdown_preview_button.click()
+            self.assertEqual(window.note_editor.toPlainText(), content)
+            self.assertEqual(note.read_text(encoding="utf-8"), content)
+            window.close()
+
     def test_failed_save_does_not_change_tree(self):
         with tempfile.TemporaryDirectory() as directory:
             window = WorldbuildingWindow(Path(directory))
@@ -98,6 +155,26 @@ class WorldbuildingTest(unittest.TestCase):
             with patch.object(tree.store, "save_tree", side_effect=OSError("erreur")), patch("app.ui.worldbuilding_tree.QMessageBox.critical"):
                 tree.toggle_done()
             self.assertEqual(tree.tree, before)
+            window.close()
+
+    def test_tree_can_pan_and_extends_navigation_bounds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            window = WorldbuildingWindow(Path(directory))
+            window.show()
+            self.app.processEvents()
+            view = window.tree_page.view
+            start = next(point for point in (QPoint(view.viewport().width() - 30, 30), QPoint(30, 30), QPoint(30, view.viewport().height() - 30)) if view.itemAt(point) is None)
+            before = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
+            QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(view.viewport(), start + QPoint(-100, 80), delay=10)
+            QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=start + QPoint(-100, 80))
+            after = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
+            self.assertNotEqual(before, after)
+            bounds = view.scene().sceneRect()
+            view.centerOn(bounds.right(), bounds.bottom())
+            view._extend_navigation_area()
+            self.assertGreater(view.scene().sceneRect().right(), bounds.right())
+            self.assertGreater(view.scene().sceneRect().bottom(), bounds.bottom())
             window.close()
 
 

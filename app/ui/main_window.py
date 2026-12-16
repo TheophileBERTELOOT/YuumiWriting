@@ -586,6 +586,8 @@ class MainWindow(QMainWindow):
             if window is not None:
                 window.setStyleSheet(self.styleSheet())
         for world in self.worldbuilding_windows:
+            if world.markdown_preview_button.isChecked():
+                world._refresh_markdown_preview()
             for window in (*world.object_windows.values(), *world.node_graphs.values(), *world.graph_windows):
                 window.setStyleSheet(self.styleSheet())
 

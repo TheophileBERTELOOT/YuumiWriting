@@ -36,7 +36,7 @@ class WorldbuildingReportTest(unittest.TestCase):
             ]}
             fiches = store.root / "Fiches"
             fiches.mkdir()
-            (fiches / "hero.md").write_text("Rencontre #[Ancien nom](yuumi:plot)", encoding="utf-8")
+            (fiches / "hero.md").write_text("# Portrait\n\n**Courageuse**\n\n- Rencontre #[Ancien nom](yuumi:plot)\n\n![Carte](carte.png)", encoding="utf-8")
             objects = store.root / "Objets"
             objects.mkdir()
             (objects / "plot.frise.json").write_text(json.dumps({"events": [{"date": "An 2", "name": "Départ", "detail": "Voyage"}]}), encoding="utf-8")
@@ -46,6 +46,7 @@ class WorldbuildingReportTest(unittest.TestCase):
             image = QImage(20, 20, QImage.Format.Format_RGB32)
             image.fill(QColor("red"))
             self.assertTrue(image.save(str(objects / "img.image"), "PNG"))
+            self.assertTrue(image.save(str(fiches / "carte.png"), "PNG"))
             (objects / "img.image.json").write_text(json.dumps({"has_image": True}), encoding="utf-8")
             (store.root / "Lieux" / "extra.md").write_text("Note indépendante", encoding="utf-8")
             report = WorldbuildingReport(store, tree)
@@ -54,6 +55,9 @@ class WorldbuildingReportTest(unittest.TestCase):
                 self.assertIn(text, source)
             self.assertIn('href="#node-plot">Intrigue</a>', source)
             self.assertIn('name="node-plot"', source)
+            self.assertIn("font-weight:700", source)
+            self.assertIn("<ul", source)
+            self.assertIn("yuumi-note-image:", source)
             self.assertIn('src="yuumi-image:img"', source)
             self.assertFalse(report.images["yuumi-image:img"].isNull())
             output = root / "rapport.pdf"
